@@ -1,43 +1,15 @@
-(()=>{'use strict';
-const $=id=>document.getElementById(id), names=['H₂O','CO₂','O₂','CH₄','合計'];
-let worker=null,last=null,lastCfg=null;
-const num=id=>{const v=$(id).value.trim();if(v==='')throw Error('未入力項目があります：'+id);const x=Number(v);if(!Number.isFinite(x))throw Error('入力値を確認してください：'+id);return x;};
-function getCfg(){return {flow:num('flow'), comp:['h2o','co2','o2','ch4'].map(num),type1:$('type1').value,type2:$('type2').value,n1:num('n1'),n2:num('n2'),pf1:num('pf1'),pf2:num('pf2'),pp1:num('pp1'),pp2:num('pp2')};}
-function validate(c){if(c.flow<=0)throw Error('供給流量は正数にしてください。');if(c.comp.some(x=>x<0)||Math.abs(c.comp.reduce((a,b)=>a+b,0)-100)>1e-6)throw Error('供給組成の合計は100%にしてください。');for(let s of [1,2]){if(!Number.isInteger(c['n'+s])||c['n'+s]<0||c['n'+s]>10000)throw Error('本数は0～10000の整数で指定してください。');if(c['pf'+s]<=c['pp'+s]||c['pp'+s]<0)throw Error('圧力を確認してください。');}}
-function status(msg){$('status').textContent=msg;}
-function busy(on){$('run').disabled=on;$('opt').disabled=on;$('cancel').disabled=!on;}
-function fmt(x){return Number.isFinite(x)?x.toFixed(6):'計算不可';}
-function table(title,b){let rows=names.map((name,i)=>{const v=(arr)=>i===4?arr.reduce((a,x)=>a+x,0):arr[i];return `<tr><th scope="row">${name}</th><td>${fmt(v(b.feed))}</td><td>${fmt(v(b.retentate))}</td><td>${fmt(v(b.permeate))}</td><td>${fmt(v(b.residual))}</td></tr>`;}).join('');return `<h3>${title}</h3><div class="tablewrap"><table><thead><tr><th>成分</th><th>入力（Nm³/h）</th><th>非透過側（Nm³/h）</th><th>透過側（Nm³/h）</th><th>残差（Nm³/h）</th></tr></thead><tbody>${rows}</tbody></table></div>`;}
-function show(r,c,optimized){last=r;lastCfg=c;$('results').hidden=false;$('csv').disabled=false;
- let cards=[['CH₄純度（Wet）',fmt(r.wet)+'%'],['CH₄純度（Dry）',fmt(r.dry)+'%'],['CH₄回収率',fmt(r.recovery)+'%'],['製品流量（Wet）',fmt(r.wetFlow)+' Nm³/h'],['製品流量（Dry）',fmt(r.dryFlow)+' Nm³/h'],['製品中H₂O',fmt(r.product[0])+' Nm³/h'],['第1段本数',String(c.n1)],['第2段本数',String(c.n2)]];
- $('metrics').innerHTML=cards.map(([n,v])=>`<div class="card">${n}<b>${v}</b></div>`).join('');
- $('balances').innerHTML=table('第1段：供給（新規＋循環） / 非透過側（第2段へ） / 透過側（排気）',r.stage1)+table('第2段：供給（第1段非透過側） / 非透過側（製品） / 透過側（循環）',r.stage2);
- $('external').innerHTML=table('全系：新規供給 / 製品 / 排気',r.external);
- if(optimized){$('n1').value=c.n1;$('n2').value=c.n2;}
- status((optimized?'本数探索完了。':'計算完了。')+' 全系の最大成分残差：'+fmt(r.maxResidual)+' Nm³/h / 循環収束誤差：'+fmt(r.loopResidual)+' Nm³/h');}
-function start(job){try{
- if(worker){worker.terminate();worker=null;}
- let c=getCfg();validate(c);const data={action:job,cfg:c};
- if(job==='opt'){const max=num('maxModules'),step=num('stepModules'),purity=num('targetPurity'),recovery=num('targetRecovery');if(!Number.isInteger(max)||max<1||max>100||!Number.isInteger(step)||step<1||step>25||purity<0||purity>100||recovery<0||recovery>100)throw Error('探索設定に誤りがあります。');Object.assign(data,{max,step,purity,recovery});}
- $('results').hidden=true;$('csv').disabled=true;last=null;busy(true);status('計算中…');
- worker=new Worker('./engine-worker.js?v=13');
- worker.onmessage=e=>{const m=e.data;if(m.kind==='progress'){status('探索中… '+m.checked+' 条件を評価。収束失敗：'+m.fail+' 条件');return;}
- busy(false);worker.terminate();worker=null;
- if(m.kind==='result')show(m.result,m.cfg,!!m.optimization);
- else if(m.kind==='none')status('指定した探索範囲で達成条件が見つかりませんでした。評価数：'+m.checked+'／数値収束失敗：'+m.fail);
- else status('エラー：'+m.message);};
- worker.onerror=e=>{busy(false);status('計算エラー：'+(e.message||'ファイルの読込みを確認してください。'));worker.terminate();worker=null;};
- worker.postMessage(data);
- }catch(e){busy(false);status('入力エラー：'+e.message);}}
-$('form').addEventListener('submit',e=>{e.preventDefault();start('run');});
-$('opt').addEventListener('click',()=>start('opt'));
-$('cancel').addEventListener('click',()=>{if(worker){worker.terminate();worker=null;}busy(false);status('計算を中止しました。');});
-$('csv').addEventListener('click',()=>{if(!last)return;const r=last,c=lastCfg;
- const rows=[['CONFIDENTIAL'],['膜2段分離シミュレーター 物質収支'],['単位','Nm3/h'],['第1段サイズ',c.type1==='medium'?'中型':'大型'],['第1段本数',c.n1],['第2段サイズ',c.type2==='medium'?'中型':'大型'],['第2段本数',c.n2],['CH4純度 Wet (%)',r.wet],['CH4純度 Dry (%)',r.dry],['CH4回収率 (%)',r.recovery],['製品流量 Wet (Nm3/h)',r.wetFlow],['製品流量 Dry (Nm3/h)',r.dryFlow],[]];
- for(const [label,b] of [['第1段',r.stage1],['第2段',r.stage2],['全系',r.external]]){
- rows.push([label],['成分','入力 Nm3/h','非透過側 Nm3/h','透過側 Nm3/h','残差 Nm3/h']);
- for(let i=0;i<5;i++){const v=a=>i===4?a.reduce((s,x)=>s+x,0):a[i];rows.push([names[i],v(b.feed),v(b.retentate),v(b.permeate),v(b.residual)]);}rows.push([]);
- }rows.push(['CONFIDENTIAL']);
- const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';const text='\uFEFF'+rows.map(a=>a.map(quote).join(',')).join('\r\n');
- const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='membrane_material_balance_confidential.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);});
-})();
+const $=id=>document.getElementById(id), numeric=['q','h2o','co2','o2','ch4','p1','v1','p2','v2','n1','n2','max','dryGoal','recGoal'];
+let worker=null,last=null,lastParams=null;
+function params(){let p={};numeric.forEach(k=>p[k]=Number($(k).value));p.s1=$('s1').value;p.s2=$('s2').value;return p;}
+function check(p){if(numeric.some(k=>$(''+k).value.trim()===''||!Number.isFinite(p[k])))throw Error('入力欄を全て確認してください');if(!Number.isInteger(p.max)||p.max<1||p.max>500)throw Error('探索上限を1～500本の整数にしてください');if(!Number.isInteger(p.n1)||!Number.isInteger(p.n2)||p.n1<1||p.n2<1||p.n1>500||p.n2>500)throw Error('本数は1～500本の整数で指定してください');if([p.h2o,p.co2,p.o2,p.ch4].some(x=>x<0)||Math.abs(p.h2o+p.co2+p.o2+p.ch4-100)>1e-6)throw Error('供給組成の合計は100%にしてください');if(p.p1<=p.v1||p.p2<=p.v2||p.v1<=0||p.v2<=0||p.q<=0)throw Error('供給流量・圧力を確認してください');}
+function fmt(x){return Number(x).toFixed(6)}
+function balanceRows(name,s){const items=['H₂O','CO₂','O₂','CH₄','合計'];let f=s.feed.slice(),r=s.r.slice(),v=s.perm.slice(),b=s.res.slice();f.push(f.reduce((a,x)=>a+x,0));r.push(r.reduce((a,x)=>a+x,0));v.push(v.reduce((a,x)=>a+x,0));b.push(b.reduce((a,x)=>a+x,0));return items.map((gas,i)=>[name,gas,f[i],r[i],v[i],b[i]])}
+function rows(result){return [...balanceRows('第1段',result.s1),...balanceRows('第2段',result.s2),...balanceRows('全系',result.overall)];}
+function disp(r){last=r;lastParams=params();$('csv').disabled=false;$('result').innerHTML=`<b>CH₄純度（Wet）：${fmt(r.wetPurity)}%</b><br><b>CH₄純度（Dry）：${fmt(r.dryPurity)}%</b><br>CH₄回収率：${fmt(r.recovery)}%<br>製品流量（Wet）：${fmt(r.wetFlow)} Nm³/h<br>製品流量（Dry）：${fmt(r.dryFlow)} Nm³/h<br>製品中H₂O：${fmt(r.waterFlow)} Nm³/h`;
+let html='<div class="scroll"><table><thead><tr><th>区分</th><th>成分</th><th>入口</th><th>非透過側</th><th>透過側</th><th>残差</th></tr></thead><tbody>';for(const row of rows(r))html+='<tr>'+row.map((x,i)=>'<td>'+(i<2?x:fmt(x))+'</td>').join('')+'</tr>';html+='</tbody></table></div>';$('balance').innerHTML=html;}
+function busy(b){$('run').disabled=b;$('search').disabled=b;$('cancel').disabled=!b;}
+function start(action){let p;try{p=params();check(p);}catch(e){$('status').textContent=e.message;return;}if(worker)worker.terminate();worker=new Worker('./engine-worker.js?v=14');busy(true);$('progress').value=0;$('status').textContent=action==='run'?'計算中…':'探索中…';
+worker.onerror=e=>{ $('status').textContent='処理エラー: '+e.message;busy(false);worker.terminate();worker=null;};
+worker.onmessage=e=>{let o=e.data;if(o.kind==='progress'){$('progress').value=100*o.evaluated/o.total;$('status').textContent=`探索中 ${o.evaluated.toLocaleString()}/${o.total.toLocaleString()} 件${o.best?'｜候補：第1段 '+o.best.n1+'本／第2段 '+o.best.n2+'本':''}`;return;}if(o.kind==='error'){$('status').textContent=o.message;busy(false);return;}if(o.kind==='result'){disp(o.result);$('status').textContent='計算完了';}if(o.kind==='done'){$('progress').value=100;$('status').textContent=o.best?`探索完了：第1段${o.best.n1}本、第2段${o.best.n2}本（${o.evaluated.toLocaleString()}件評価）`:`探索完了：条件達成候補なし（${o.evaluated.toLocaleString()}件評価）`;if(o.best){$('n1').value=o.best.n1;$('n2').value=o.best.n2;disp(o.best);}}busy(false);worker.terminate();worker=null;};worker.postMessage({action,p,mode:$('mode').value});}
+$('run').addEventListener('click',()=>start('run'));$('search').addEventListener('click',()=>start('search'));$('cancel').addEventListener('click',()=>{if(worker)worker.terminate();worker=null;busy(false);$('status').textContent='探索を中止しました';});
+$('csv').addEventListener('click',()=>{if(!last)return;let p=lastParams;let contents=[['CONFIDENTIAL'],['モジュール','第1段',p.s1==='medium'?'中型':'大型',p.n1],['モジュール','第2段',p.s2==='medium'?'中型':'大型',p.n2],['指標','Wet純度(%)',last.wetPurity],['指標','Dry純度(%)',last.dryPurity],['指標','CH4回収率(%)',last.recovery],['指標','製品流量Wet(Nm3/h)',last.wetFlow],['指標','製品流量Dry(Nm3/h)',last.dryFlow],['指標','H2O製品流量(Nm3/h)',last.waterFlow],['物質収支 (Nm3/h)'],['段','成分','入口','非透過側','透過側','残差'],...rows(last)];let text='\ufeff'+contents.map(row=>row.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(',')).join('\r\n');let url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));let a=document.createElement('a');a.href=url;a.download='membrane_balance_confidential.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
