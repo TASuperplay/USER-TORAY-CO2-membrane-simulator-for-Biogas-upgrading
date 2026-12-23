@@ -1,1 +1,17 @@
-{"name": "膜2段分離プロセスシミュレーター Wet/Dry版", "short_name": "膜2段Wet/Dry", "start_url": "./index.html", "scope": "./", "display": "standalone", "background_color": "#f0f5f7", "theme_color": "#12445a", "lang": "ja", "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]}
+{
+  "name": "膜2段分離シミュレーター（GitHub Pages版）",
+  "short_name": "膜2段分離",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#10395a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
