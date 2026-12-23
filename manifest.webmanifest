@@ -1,11 +1,11 @@
 {
-  "name": "膜2段分離シミュレーター",
+  "name": "膜2段分離シミュレーター CONFIDENTIAL",
   "short_name": "膜2段分離",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#10395a",
+  "theme_color": "#103353",
+  "background_color": "#f1f5f9",
   "icons": [
     {
       "src": "./icon.svg",
