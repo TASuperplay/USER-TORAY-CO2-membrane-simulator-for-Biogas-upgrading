@@ -1,11 +1,11 @@
 {
-  "name": "膜2段分離シミュレーター（GitHub Pages版）",
+  "name": "膜2段分離シミュレーター",
   "short_name": "膜2段分離",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
   "theme_color": "#10395a",
+  "background_color": "#eef3f7",
   "icons": [
     {
       "src": "./icon.svg",

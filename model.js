@@ -1,61 +1,105 @@
-// 非公開計算定数: このソースは静的配信フォルダーには置かない。
-const AREA = {medium:3.1,large:150};
-const PERM=[500,14,2,0.3].map(v=>v*1e-9);
-const NM=101325/(8.314462618*273.15)/3600;
-const sum=a=>a.reduce((s,v)=>s+v,0);
-const positive=a=>a.map(v=>Math.max(0,v));
-export function validate(v){
-  const f=Number(v.flow), fractions=[v.h2o,v.co2,v.o2,v.ch4].map(Number);
-  const nums=['feed1','perm1','feed2','perm2','n1','n2','maxN','purityTarget','recoveryTarget'].map(k=>Number(v[k]));
-  if(!(f>0&&f<=1e6&&fractions.every(x=>Number.isFinite(x)&&x>=0&&x<=100)&&Math.abs(sum(fractions)-100)<1e-6)) throw Error('組成合計を100%にして、正の供給流量を指定してください。');
-  if(nums.some(x=>!Number.isFinite(x))) throw Error('圧力・本数を確認してください。');
-  if(!(['medium','large'].includes(v.size1)&&['medium','large'].includes(v.size2)))throw Error('形式を選択してください。');
-  if(!(v.feed1>v.perm1&&v.feed2>v.perm2&&v.perm1>=0&&v.perm2>=0&&v.feed1<=10&&v.feed2<=10)) throw Error('各段の圧力は供給側>透過側、0〜10 MPaAとして指定してください。');
-  if(![v.n1,v.n2,v.maxN].every(n=>Number.isInteger(Number(n))&&n>=0&&n<=2000))throw Error('本数は0～2000の整数を選択してください。');
-  if(!(v.purityTarget>=0&&v.purityTarget<=100&&v.recoveryTarget>=0&&v.recoveryTarget<=100)) throw Error('目標値は0〜100%です。');
-  return {flow:f,fractions, size1:v.size1,size2:v.size2,n1:Number(v.n1),n2:Number(v.n2),maxN:Number(v.maxN),feed1:Number(v.feed1)*1e6,perm1:Number(v.perm1)*1e6,feed2:Number(v.feed2)*1e6,perm2:Number(v.perm2)*1e6,purityTarget:Number(v.purityTarget),recoveryTarget:Number(v.recoveryTarget)};
-}
-function stage(feed,number,area,pf,pp,seg){
-  if(!number)return {ret:feed.slice(),perm:[0,0,0,0],converged:true};
-  let yp=feed.map(x=>x/(sum(feed)||1)), ret=feed.slice(),perm=[0,0,0,0],last=1;
-  const dA=number*area/seg;
-  for(let it=0;it<90;it++){
-    ret=feed.slice();perm=[0,0,0,0];
-    for(let j=0;j<seg;j++){
-      let ft=sum(ret);if(ft<1e-20)break;
-      let d=ret.map((x,i)=>Math.max(0,PERM[i]*(pf*x/ft-pp*yp[i])*dA));
-      let scale=1;
-      for(let i=0;i<4;i++)if(d[i]>0)scale=Math.min(scale,0.35*ret[i]/d[i]);
-      for(let i=0;i<4;i++){let t=d[i]*scale;ret[i]-=t;perm[i]+=t;}
+// 研究用定常近似モデル。外部との収支を厳密に構成する。
+const COMPONENTS=['H2O','CO2','O2','CH4'];
+const MODULE_AREA={medium:3.1,large:150};
+const PERMEANCE=[500,14,2,0.3]; // nmol / (m² s Pa)
+const CONVERT=1e-9*3600*0.022414; // nmol-to-Nm³/h conversion
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const vec=(a,b,scale=1)=>a.map((x,i)=>x+b[i]*scale);
+function stage(feed,pressure,permp,area,steps=56){
+  // Local permeate partial pressures and averaged permeate from fixed-point iteration.
+  let feedTotal=sum(feed); if(feedTotal<=1e-16) return {ret:[0,0,0,0],perm:[0,0,0,0]};
+  let y=feed.map(x=>x/feedTotal),permeate=[0,0,0,0],ret=feed.slice();
+  for(let outer=0;outer<20;outer++){
+    let r=feed.slice(),p=[0,0,0,0],da=area/steps;
+    for(let j=0;j<steps;j++){
+      const f=sum(r);if(f<=1e-14)break;
+      const raw=r.map((n,i)=>Math.max(0,PERMEANCE[i]*CONVERT*da*(pressure*1e6*n/f-permp*1e6*y[i])));
+      // Flux is bounded by molecule availability within segment.
+      const transfer=raw.map((v,i)=>Math.min(v,r[i]*.65));
+      r=r.map((v,i)=>Math.max(0,v-transfer[i]));p=vec(p,transfer);
     }
-    const ps=sum(perm);if(ps<1e-20)return {ret,perm,converged:true};
-    let next=perm.map(x=>x/ps);
-    last=Math.max(...next.map((x,i)=>Math.abs(x-yp[i])));
-    yp=yp.map((x,i)=>0.25*x+0.75*next[i]);
-    if(last<2e-9) return {ret,perm,converged:true};
+    let ps=sum(p);
+    permeate=p;ret=r;
+    if(ps<=1e-15)break;
+    let candidate=p.map(v=>v/ps);
+    const delta=Math.max(...candidate.map((v,i)=>Math.abs(v-y[i])));
+    y=candidate.map((v,i)=>.5*v+.5*y[i]);
+    if(delta<1e-9)break;
   }
-  return {ret,perm,converged:false,reason:'膜段の透過組成が収束しません'};
+  return {ret,perm:permeate};
 }
-export function calculate(v,n1=v.n1,n2=v.n2,seg=180){
- let fresh=v.fractions.map(x=>x*v.flow/100*NM),recycle=[0,0,0,0];
- let a,b,err=Infinity,steps=0;
- for(let it=0;it<150;it++){
-   const f=fresh.map((x,i)=>x+recycle[i]);
-   a=stage(f,n1,AREA[v.size1],v.feed1,v.perm1,seg);if(!a.converged)return {ok:false,reason:a.reason};
-   b=stage(a.ret,n2,AREA[v.size2],v.feed2,v.perm2,seg);if(!b.converged)return {ok:false,reason:b.reason};
-   err=sum(b.perm.map((x,i)=>Math.abs(x-recycle[i])))/(sum(fresh)+1e-20);
-   steps=it+1;
-   if(err<2e-9){recycle=b.perm;break;}
-   recycle=recycle.map((x,i)=>0.42*x+0.58*b.perm[i]);
-   if(sum(recycle)>sum(fresh)*1e5)break;
+function simulate(c,mesh=56){
+ const fresh=[c.flow*c.water/100,c.flow*c.co2/100,c.flow*c.o2/100,c.flow*c.ch4/100];
+ let recycle=[0,0,0,0],s1,s2,changed=Infinity,iterations=0;
+ for(let j=0;j<220;j++){
+   s1=stage(vec(fresh,recycle),c.p1,c.q1,c.count1*MODULE_AREA[c.size1],mesh);
+   s2=stage(s1.ret,c.p2,c.q2,c.count2*MODULE_AREA[c.size2],mesh);
+   let next=s2.perm;
+   changed=Math.max(...next.map((v,i)=>Math.abs(v-recycle[i])));
+   recycle=next.map((x,i)=>.55*x+.45*recycle[i]);iterations=j+1;
+   if(changed<1e-7)break;
  }
- if(err>=2e-9)return {ok:false,reason:'リサイクル収束失敗'};
- const ff=fresh.map((x,i)=>x+recycle[i]);
- a=stage(ff,n1,AREA[v.size1],v.feed1,v.perm1,seg);
- b=stage(a.ret,n2,AREA[v.size2],v.feed2,v.perm2,seg);
- if(!a.converged||!b.converged)return {ok:false,reason:'最終反復失敗'};
- const product=b.ret.map(x=>x/NM),vent=a.perm.map(x=>x/NM),prod=sum(product),dry=prod-product[0];
- let residual=fresh.map((x,i)=>x/NM-vent[i]-product[i]);
- let purityWet=prod>0?100*product[3]/prod:0, purityDry=dry>0?100*product[3]/dry:0;
- return {ok:true,n1,n2,purityWet,purityDry,recovery:fresh[3]>0?100*product[3]/(fresh[3]/NM):0,productWet:prod,productDry:dry,water:product[0],product,vent,maxResidual:Math.max(...residual.map(Math.abs)),iterations:steps};
+ // Re-evaluate with the converged recycle for consistency.
+ s1=stage(vec(fresh,recycle),c.p1,c.q1,c.count1*MODULE_AREA[c.size1],mesh);
+ s2=stage(s1.ret,c.p2,c.q2,c.count2*MODULE_AREA[c.size2],mesh);
+ const product=s2.ret,prodTotal=sum(product),dryTotal=prodTotal-product[0];
+ const exp=vec(s1.perm,product),residual=Math.max(...exp.map((v,i)=>Math.abs(fresh[i]-v)));
+ const recovery=fresh[3]>0?100*product[3]/fresh[3]:0;
+ return {product,exhaust:s1.perm,wet:prodTotal?100*product[3]/prodTotal:0,dry:dryTotal?100*product[3]/dryTotal:0,recovery,wetflow:prodTotal,dryflow:dryTotal,waterflow:product[0],residual,iterations,converged:changed<1e-7};
 }
+function validate(c){
+ if(!Number.isFinite(c.flow)||c.flow<=0||c.flow>100000)throw Error('供給流量を確認してください。');
+ let vals=['water','co2','o2','ch4'].map(k=>c[k]);if(vals.some(v=>!Number.isFinite(v)||v<0||v>100)||Math.abs(sum(vals)-100)>1e-6)throw Error('供給組成の合計を100%にしてください。');
+ for(let i of [1,2]){
+   if(!(c['p'+i]>c['q'+i]&&c['q'+i]>0))throw Error('各段の供給圧力は透過側圧力より大きくしてください。');
+   if(!Number.isSafeInteger(c['count'+i])||c['count'+i]<1||c['count'+i]>5000)throw Error('本数は1～5000の整数にしてください。');
+   if(!MODULE_AREA[c['size'+i]])throw Error('モジュールサイズを選択してください。');
+ }
+ if(c.ch4===0)throw Error('CH₄を0%より大きく設定してください。');
+}
+self.onmessage=async({data:msg})=>{
+  let {id,kind,c}=msg;
+  try{
+    validate(c);
+    if(kind==='calc'){
+      let result=simulate(c,72);self.postMessage({id,type:'result',result,counts:[c.count1,c.count2],evaluated:1,complete:true});return;
+    }
+    if(kind!=='opt')return;
+    const max=msg.max,countMode=msg.countMode,purity=msg.purity,recovery=msg.recovery;
+    let candidates=[];
+    if(countMode==='full'){
+      for(let n1=1;n1<=max;n1++)for(let n2=1;n2<=max;n2++)candidates.push([n1,n2]);
+    }else{
+      const step=Math.max(1,Math.floor(max/24));const v=new Set([1,max,c.count1,c.count2].filter(x=>x>=1&&x<=max));
+      for(let n=1;n<=max;n+=step)v.add(n);
+      const ns=[...v].sort((a,b)=>a-b);
+      for(let n1 of ns)for(let n2 of ns)candidates.push([n1,n2]);
+      // Refine around grid hits after first pass.
+    }
+    candidates.sort((a,b)=>(a[0]+a[1])-(b[0]+b[1]));
+    let best=null,bestCounts=null,done=0,invalid=0;
+    async function assess(n1,n2){
+      try{
+        const r=simulate({...c,count1:n1,count2:n2},32);done++;
+        if(!r.converged){invalid++;return;}
+        if(r.dry>=purity&&r.recovery>=recovery&&(!bestCounts||n1+n2<sum(bestCounts))){best=r;bestCounts=[n1,n2];}
+      }catch(e){invalid++;done++;}
+    }
+    for(let k=0;k<candidates.length;k++){
+      if(k%16===0){self.postMessage({id,type:'progress',done,total:candidates.length,invalid});await new Promise(r=>setTimeout(r,0));}
+      const pair=candidates[k];if(bestCounts&&sum(pair)>=sum(bestCounts))break;
+      await assess(...pair);
+    }
+    if(countMode==='fast'&&bestCounts){
+      let [a,b]=bestCounts;
+      for(let n1=Math.max(1,a-16);n1<=Math.min(max,a+16);n1++)for(let n2=Math.max(1,b-16);n2<=Math.min(max,b+16);n2++){
+        if(n1+n2>=sum(bestCounts))continue;
+        await assess(n1,n2);
+      }
+    }
+    if(bestCounts){
+     best=simulate({...c,count1:bestCounts[0],count2:bestCounts[1]},96);
+     self.postMessage({id,type:'result',result:best,counts:bestCounts,evaluated:done,complete:countMode==='full'&&invalid===0,invalid});
+    }else self.postMessage({id,type:'noresult',done,invalid});
+  }catch(e){self.postMessage({id,type:'error',message:e.message||String(e)});}
+};
