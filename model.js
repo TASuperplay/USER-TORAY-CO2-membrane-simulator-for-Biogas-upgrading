@@ -4,8 +4,8 @@ const AREA={medium:3.1,large:150}, PERM=[500,14,2,0.3], FAC=0.022414e-9*3600;
 const sum=a=>a.reduce((x,y)=>x+y,0);
 const add=(a,b)=>a.map((v,i)=>v+b[i]);
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);
-function stage(feed,n,type,high,low){
- const A=n*AREA[type]/24;let ret=feed.slice(),per=[0,0,0,0];
+function stage(feed,area,high,low){
+ const A=area/24;let ret=feed.slice(),per=[0,0,0,0];
  for(let seg=0;seg<24;seg++){
   const total=sum(ret);if(total<1e-14)break;
   // counter side partial pressure estimated self-consistently from current permeation
@@ -21,18 +21,18 @@ function stage(feed,n,type,high,low){
  }
  return {feed:feed.slice(),ret,per};
 }
-function run(p){
+function runAreas(p,area1,area2){
  const fresh=p.comp.map(v=>p.flow*v/100);let recycle=[0,0,0,0],one,two,converged=false;
- for(let it=0;it<110;it++){
-  one=stage(add(fresh,recycle),p.n1,p.size1,p.pf1,p.pp1);
-  two=stage(one.ret,p.n2,p.size2,p.pf2,p.pp2);
+ for(let it=0;it<250;it++){
+  one=stage(add(fresh,recycle),area1,p.pf1,p.pp1);
+  two=stage(one.ret,area2,p.pf2,p.pp2);
   const newR=two.per,delta=sum(newR.map((v,i)=>Math.abs(v-recycle[i])));
   recycle=recycle.map((v,i)=>0.5*v+0.5*newR[i]);
-  if(delta<1e-8){converged=true;break;}
+  if(delta<Math.max(1e-9,p.flow*1e-10)){converged=true;break;}
  }
  if(!converged)throw Error('リサイクル計算が収束しません。条件を見直してください。');
- one=stage(add(fresh,recycle),p.n1,p.size1,p.pf1,p.pp1);
- two=stage(one.ret,p.n2,p.size2,p.pf2,p.pp2);
+ one=stage(add(fresh,recycle),area1,p.pf1,p.pp1);
+ two=stage(one.ret,area2,p.pf2,p.pp2);
  const product=two.ret,wet=sum(product),dry=wet-product[0];
  const wetPurity=wet>0?100*product[3]/wet:0,dryPurity=dry>0?100*product[3]/dry:0;
  const recovery=fresh[3]>0?100*product[3]/fresh[3]:0;
@@ -45,5 +45,6 @@ function run(p){
  const recycleError=sum(two.per.map((v,i)=>Math.abs(v-recycle[i])));
  return {wetPurity,dryPurity,recovery,wet,dry,water:product[0],rows,recycleError,converged};
 }
-g.MembraneModel={run};
+function run(p){return runAreas(p,p.n1*AREA[p.size1],p.n2*AREA[p.size2]);}
+g.MembraneModel={run,runAreas,units:AREA};
 })(typeof self!=='undefined'?self:globalThis);

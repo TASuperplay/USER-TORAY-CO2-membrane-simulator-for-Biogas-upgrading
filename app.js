@@ -13,15 +13,16 @@ function busy(on){$('run').disabled=on;$('search').disabled=on;$('stop').disable
 function stop(){if(worker){worker.terminate();worker=null;busy(false);status('計算を中止しました。');}}
 function start(action){let p;try{p=read();}catch(e){status('入力エラー: '+e.message);return;}
  if(worker)stop();busy(true);$('progress').value=0;status(action==='run'?'計算中…':'探索中…');
- try{worker=new Worker('./engine-worker.js?v=15');}catch(e){busy(false);status('計算の開始に失敗しました: '+e.message);return;}
+ try{worker=new Worker('./engine-worker.js?v=17');}catch(e){busy(false);status('計算の開始に失敗しました: '+e.message);return;}
  let w=worker;
  w.onerror=e=>{if(worker===w){status('計算エラー: '+e.message);end();}};
  w.onmessage=e=>{if(worker!==w)return;const m=e.data;
   if(m.kind==='progress'){$('progress').value=100*m.done/Math.max(1,m.total);status('探索中 '+m.done.toLocaleString()+' / '+m.total.toLocaleString()+' 件'+(m.best?'｜候補 第1段 '+m.best.a+'本、第2段 '+m.best.b+'本':''));return;}
   if(m.kind==='done'){$('progress').value=100;last=m.result;lastP=m.p;
    $('n1').value=m.p.n1;$('n2').value=m.p.n2;show(m.result);
-   status(m.search?'探索完了｜第1段 '+m.p.n1+'本／第2段 '+m.p.n2+'本｜評価 '+m.evaluated+' 件'+(m.exhaustive?'（全組み合わせ）':'（高速候補探索・厳密最適保証なし）'):'計算完了');end();return;}
-  if(m.kind==='none'){status('指定範囲では目標を満たす条件を確認できませんでした。'+(m.exhaustive?'':'（候補探索の結果）'));end();return;}
+   const achieved=m.result.dryPurity+1e-8>=m.p.targetPurity && m.result.recovery+1e-8>=m.p.targetRecovery;
+   status(m.search?('連続値探索後に本数換算し、換算本数による再計算を完了｜第1段 '+m.p.n1+'本・第2段 '+m.p.n2+'本｜'+(achieved?'最終結果：目標達成':'最終結果：目標未達成')+'｜評価 '+m.evaluated+' 件'+(m.adjusted?'（換算後に本数微調整）':'')): '計算完了（指定した本数で計算）');end();return;}
+  if(m.kind==='none'){status(m.reason||'本数換算後の条件を確定できませんでした。');end();return;}
   if(m.kind==='error'){status('計算エラー: '+m.message);end();}
  };w.postMessage({action,p});}
 function end(){worker?.terminate();worker=null;busy(false);}
@@ -34,7 +35,7 @@ function makeTable(row){const box=document.createElement('div');const title=docu
  const totals=r=>r.reduce((a,b)=>a+b,0);
  for(let j=0;j<5;j++){const tr=document.createElement('tr');let cells=j===4?['合計',...[row.feed,row.ret,row.per,row.error].map(a=>f(totals(a)))]:[names[j],...[row.feed,row.ret,row.per,row.error].map(a=>f(a[j]))];for(const cell of cells){const td=document.createElement('td');td.textContent=cell;tr.append(td);}table.append(tr);}scroll.append(table);box.append(title,scroll);return box;}
 function csv(){if(!last||!lastP)return;const p=lastP,r=last;
- let lines=[['CONFIDENTIAL'],['2段膜分離シミュレーター'],['項目','値','単位'],['第1段モジュールサイズ',p.size1==='large'?'大型':'中型',''],['第1段本数',p.n1,'本'],['第2段モジュールサイズ',p.size2==='large'?'大型':'中型',''],['第2段本数',p.n2,'本'],['第1段供給側圧力',p.pf1,'MPaA'],['第1段透過側圧力',p.pp1,'MPaA'],['第2段供給側圧力',p.pf2,'MPaA'],['第2段透過側圧力',p.pp2,'MPaA'],['CH4純度 Wet',r.wetPurity,'%'],['CH4純度 Dry',r.dryPurity,'%'],['CH4回収率',r.recovery,'%'],['製品流量 Wet',r.wet,'Nm3/h'],['製品流量 Dry',r.dry,'Nm3/h']];
+ let lines=[['CONFIDENTIAL'],['東レ（株）先端材料研究所'],['2段膜分離シミュレーター'],['最終計算','指定したモジュール本数に換算後の再計算結果'],['項目','値','単位'],['第1段モジュールサイズ',p.size1==='large'?'大型':'中型',''],['第1段本数',p.n1,'本'],['第2段モジュールサイズ',p.size2==='large'?'大型':'中型',''],['第2段本数',p.n2,'本'],['第1段供給側圧力',p.pf1,'MPaA'],['第1段透過側圧力',p.pp1,'MPaA'],['第2段供給側圧力',p.pf2,'MPaA'],['第2段透過側圧力',p.pp2,'MPaA'],['CH4純度 Wet',r.wetPurity,'%'],['CH4純度 Dry',r.dryPurity,'%'],['CH4回収率',r.recovery,'%'],['製品流量 Wet',r.wet,'Nm3/h'],['製品流量 Dry',r.dry,'Nm3/h']];
  for(const row of r.rows){lines.push([], [row.name,'入口','非透過側','透過側','収支残差','単位']);for(let j=0;j<5;j++)lines.push(j===4?['合計',...[row.feed,row.ret,row.per,row.error].map(a=>a.reduce((a,b)=>a+b,0)),'Nm3/h']:[names[j],row.feed[j],row.ret[j],row.per[j],row.error[j],'Nm3/h']);}
  const payload='﻿'+lines.map(a=>a.map(x=>'"'+String(x??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([payload],{type:'text/csv;charset=utf-8'}));let a=document.createElement('a');a.href=url;a.download='membrane_balance_confidential.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
